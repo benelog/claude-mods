@@ -1,4 +1,4 @@
-import type { Color, Register, SessionRateLimit, TurnUsage } from 'claude-code'
+import type { Color, EngineInterface, Register, SessionRateLimit, TurnUsage } from 'claude-code'
 
 type Ttl = '5m' | '1h'
 
@@ -164,6 +164,19 @@ function withOverage(cache: Cache, limits: SessionRateLimit[], isSubscription: b
   return cache.ttlSource === 'overage' ? { ...cache, ttl: initial.ttl, ttlSource: initial.ttlSource } : cache
 }
 
+type Fresh = Pick<Shown, 'model' | 'contextPercent' | 'limits' | 'cache'>
+
+// What the line shows of a conversation just bound, before its first request: the model, its usage and the session's starting TTL.
+async function freshConversation($: Pick<EngineInterface, 'session'>, initial: Cache, isSubscription: boolean): Promise<Fresh> {
+  const usage = await $.session.usage()
+  return {
+    model: await $.session.model(),
+    contextPercent: usage.context.percent,
+    limits: usage.rateLimits,
+    cache: withOverage(initial, usage.rateLimits, isSubscription, initial),
+  }
+}
+
 // A run of text in one color; the colors are theme keys, so the line follows the person's theme.
 type Piece = [text: string, color: Color]
 
@@ -236,16 +249,27 @@ export const register: Register = on => {
     return started
   })
 
-  // /clear, /resume or a fork binds another conversation without a new session.start: nothing of the one before carries over.
+  // Another conversation was bound: nothing of the one before carries over, its expiry timer included.
+  const adopt = (fresh: Fresh): void => {
+    expiry?.cancel()
+    expiry = undefined
+    Object.assign(shown, fresh)
+  }
+
+  // /clear, /resume, /branch and /rewind swap the conversation, the person's or a plugin's.
+  on('session.load', async ($, e, next) => {
+    const loaded = await next(e)
+    if (loaded.skip === undefined) {
+      adopt(await freshConversation($, initial, isSubscription))
+      $.ui.invalidate('ui.render')
+    }
+    return loaded
+  })
+
+  // /clear and /resume say so to the settings hooks too; forgetting twice changes nothing.
   on('classic.SessionStart', async ($, e, next) => {
     if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
-      expiry?.cancel()
-      expiry = undefined
-      const usage = await $.session.usage()
-      shown.model = e.model ?? (await $.session.model())
-      shown.contextPercent = usage.context.percent
-      shown.limits = usage.rateLimits
-      shown.cache = withOverage(initial, shown.limits, isSubscription, initial)
+      adopt(await freshConversation($, initial, isSubscription))
       $.ui.invalidate('ui.render')
     }
     return next(e)

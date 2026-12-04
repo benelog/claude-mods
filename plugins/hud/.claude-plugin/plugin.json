@@ -1,6 +1,6 @@
 {
   "name": "hud",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "A colored line above the prompt with plan, organization, model, effort, context usage, prompt-cache state and rate-limit quota",
   "author": { "name": "Sanghyuk Jung" }
 }
