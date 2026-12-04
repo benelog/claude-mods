@@ -85,14 +85,18 @@ function accountFromConfig(config: ClaudeJson): { label?: string; isSubscription
   const type = typeof account.organizationType === 'string' ? account.organizationType : undefined
   const tier = typeof account.organizationRateLimitTier === 'string' ? account.organizationRateLimitTier : ''
   const multiplier = /_(\d+x)$/.exec(tier)?.[1]
-  const plan = type?.replace(/^claude_/, '').replace(/^./, c => c.toUpperCase())
+  // The plan's name as claude.ai shows it (Max 20x is now Ultra); else one built from the organization type and its tier.
+  const displayName = typeof account.planDisplayName === 'string' ? account.planDisplayName.trim() : ''
+  const plan =
+    displayName ||
+    type
+      ?.replace(/^claude_/, '')
+      .replace(/^./, c => c.toUpperCase())
+      .concat(multiplier ? ` ${multiplier}` : '')
   const name = typeof account.organizationName === 'string' ? account.organizationName : undefined
   // A personal plan's organization is the one created with the account, named after its email.
   const org = name?.endsWith("'s Organization") ? 'personal' : name
-  const parts = [
-    plan ? `${plan}${multiplier ? ` ${multiplier}` : ''}` : undefined,
-    org,
-  ].filter(Boolean)
+  const parts = [plan, org].filter(Boolean)
   return {
     label: parts.length ? parts.join(' · ') : undefined,
     isSubscription: /^claude_(pro|max|team|enterprise)$/.test(type ?? ''),
@@ -230,6 +234,29 @@ export const register: Register = on => {
     shown.cache = withOverage(initial, shown.limits, isSubscription, initial)
     $.ui.invalidate('ui.render')
     return started
+  })
+
+  // /clear, /resume or a fork binds another conversation without a new session.start: nothing of the one before carries over.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'clear' || e.source === 'resume' || e.source === 'fork') {
+      expiry?.cancel()
+      expiry = undefined
+      const usage = await $.session.usage()
+      shown.model = e.model ?? (await $.session.model())
+      shown.contextPercent = usage.context.percent
+      shown.limits = usage.rateLimits
+      shown.cache = withOverage(initial, shown.limits, isSubscription, initial)
+      $.ui.invalidate('ui.render')
+    }
+    return next(e)
+  })
+
+  // /model, the picker, a fallback or a resume switches the model before the next request says so.
+  on('classic.PostModelSwitch', async ($, e, next) => {
+    shown.model = e.to_model
+    shown.effort = effortFromSettings(await $.settings.read(), e.to_model) ?? shown.effort
+    $.ui.invalidate('ui.render')
+    return next(e)
   })
 
   on('turn.step', async function* ($, e, next) {

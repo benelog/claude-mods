@@ -106,6 +106,7 @@ async function startSession(
   $: Engine,
   on: On,
   allowlist?: string[],
+  planDisplayName?: string,
 ): Promise<void> {
   on('session.start', () => ({ cwd: '/work/proj' }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }) as never)
@@ -124,6 +125,7 @@ async function startSession(
           organizationRateLimitTier: 'default_claude_max_20x',
           organizationName: "someone@example.com's Organization",
           organizationRole: 'admin',
+          ...(planDisplayName && { planDisplayName }),
         },
         ...(allowlist && { cachedGrowthBookFeatures: { tengu_prompt_cache_1h_config: { allowlist } } }),
       }),
@@ -190,4 +192,47 @@ test('calls a miss within the TTL broken, and one after a model change by its ca
 
   await step($)
   expect(await drawn($)).toBe('claude-opus-5-5 (high) │ cache ✗ model changed · ttl 5m?')
+})
+
+test('names the plan as claude.ai does when the account records it', async ($, on) => {
+  await startSession($, on, ['repl_main_thread*'], 'Ultra')
+
+  expect(await drawn($)).toBe('Ultra · personal │ proj (main) │ claude-opus-5-5 (high) │ cache ttl 1h')
+})
+
+test('shows the new model and its effort as soon as /model switches it', async ($, on) => {
+  on('classic.PostModelSwitch', () => ({}))
+  await startSession($, on, ['repl_main_thread*'])
+
+  await $.classic.PostModelSwitch({
+    from_model: 'claude-opus-5-5',
+    to_model: 'claude-sonnet-5-5',
+    requested_model: 'sonnet',
+    source: 'command',
+    context_tokens: 0,
+    prompt_cache_warm: false,
+    cache_ttl: '1h',
+    estimated_cache_write_usd: 0,
+    pricing: 'catalog',
+  })
+  expect(await drawn($)).toBe('Max 20x · personal │ proj (main) │ claude-sonnet-5-5 (medium) │ cache ttl 1h')
+})
+
+test('forgets the previous conversation after /clear', async ($, on) => {
+  const clock = mock.clock(on)
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('classic.SessionStart', () => ({}))
+  answerSteps(on, [usage(0, 50000)])
+  await startSession($, on, ['repl_main_thread*'])
+
+  await step($)
+  await $.session.measure({ context: { window: 200000, tokens: 84000, percent: 42 }, rateLimits: [], changed: ['context'] })
+  expect(await drawn($)).toBe('Max 20x · personal │ proj (main) │ claude-opus-5-5 (high) │ ctx 42% │ cache new · ttl 1h')
+
+  await $.classic.SessionStart({ source: 'clear' })
+  expect(await drawn($)).toBe('Max 20x · personal │ proj (main) │ claude-opus-5-5 (high) │ cache ttl 1h')
+
+  // The timer the previous conversation left does not mark the new one expired.
+  await clock.advance(61 * MINUTE)
+  expect(await drawn($)).toBe('Max 20x · personal │ proj (main) │ claude-opus-5-5 (high) │ cache ttl 1h')
 })
