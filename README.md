@@ -59,3 +59,5 @@ claude plugin validate plugins/hud
 claude plugin test plugins/hud
 claude --plugin-dir plugins/hud
 ```
+
+`scripts/capture-hud.sh` redraws `docs/hud.svg`: it runs the mod in a detached tmux session, sends one prompt (a real request), and renders the screen from the hud line down with `scripts/ansi2svg.py`.
