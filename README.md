@@ -21,6 +21,10 @@ Answer `y` to add the marketplace, then pick the user scope so the mod loads in 
 
 ## hud
 
+Installed and running in a Claude Code session, after one turn:
+
+![hud above the prompt of a Claude Code session](docs/hud.svg)
+
 The line above the prompt reads like this:
 
 ```
